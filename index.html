@@ -3,38 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Fazla Yemek prototipi</title>
-<meta name="description" content="Restoran, market ve yemekhanelerde kalan yemeklerin uygun fiyata satıldığı veya ücretsiz verildiği uygulamanın prototipi.">
+<title>Fazla Yemek</title>
+<meta name="description" content="Restoran, market ve yemekhanelerde kalan yemekleri uygun fiyata al, ücretsiz paylaş veya gönüllü olarak taşı.">
 <meta name="theme-color" content="#2C1838">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400..800&family=DM+Sans:wght@400..700&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-side="a">
-<header class="top">
-  <div>
-    <h1>Fazla Yemek</h1>
-    <p>Bu bir prototip. İşletmeler ve yemekler örnek, gerçek sipariş alınmaz.</p>
-  </div>
-  <button type="button" class="reset" id="reset">Baştan başlat</button>
-</header>
-<nav class="switch" aria-label="Ekran seç">
-  <button type="button" data-side="a" aria-pressed="true">Yemek alan</button>
-  <button type="button" data-side="v" aria-pressed="false">Yemek veren</button>
-</nav>
-<main>
-  <section class="side" id="side-a" aria-labelledby="la">
-    <h2 class="label" id="la">Yemek alan</h2>
-    <div class="phone"><div class="screen" id="a"></div><div class="toast" id="toast-a" role="status"></div></div>
-  </section>
-  <section class="side" id="side-v" aria-labelledby="lv">
-    <h2 class="label" id="lv">Yemek veren</h2>
-    <div class="phone"><div class="screen" id="v"></div><div class="toast" id="toast-v" role="status"></div></div>
-  </section>
-</main>
-<noscript>Prototipin çalışması için tarayıcıda JavaScript açık olmalı.</noscript>
-<script src="app.js"></script>
+<body>
+<header id="ust"></header>
+<div id="sayfa"><main id="icerik" tabindex="-1"></main><div id="harita" aria-label="Yemek haritası" hidden></div></div>
+<nav id="alt" aria-label="Menü"></nav>
+<div id="mesaj" role="status"></div>
+<dialog id="pencere"></dialog>
+<noscript>Uygulamanın çalışması için tarayıcıda JavaScript açık olmalı.</noscript>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin defer></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,194 +1,307 @@
-'use strict';
-// Sunucu yok: bütün veri bu tarayıcıda (localStorage) durur.
-const KEY = 'fazla-yemek-1', ME = 'Merkez Yemekhanesi', DERNEK_KODU = '2026', GUNLUK = 2, DK = 60000;
-const $ = id => document.getElementById(id);
-const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+import * as K from './store.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const saat = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+const km = m => m < 1000 ? m + ' m' : (m / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' km';
 
-function ornek() {
-  const n = Date.now();
-  const y = (id, place, dist, food, total, dk, price, old, info, alerjen) =>
-    ({ id, place, dist, food, total, until: n + dk * DK, price, old, info, alerjen });
-  return {
-    list: [
-      y(1, ME, 400, 'Mercimek çorbası ve pilav', 12, 95, 0, 0, 'Sıcak, 68 °C', 'Gluten'),
-      y(2, 'Köşe Fırın', 650, 'Poğaça ve simit paketi', 5, 170, 60, 150, 'Bugün pişti', 'Gluten, süt, susam'),
-      y(3, 'Çarşı Lokantası', 300, 'Tavuk sote ve bulgur', 4, 25, 80, 200, 'Sıcak, 66 °C', 'Yok'),
-      y(4, 'Mahalle Market', 900, 'Muz, elma ve domates', 8, 200, 0, 0, 'Hafif lekeli, sağlam', 'Yok'),
-    ],
-    book: [], onay: false, next: 5,
-  };
-}
+/* ---------- Kayıt ---------- */
 let S;
-try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
-if (!S || !S.list.some(l => l.until > Date.now())) S = ornek();
+function yukle() {
+  try { S = JSON.parse(localStorage.getItem(K.KEY)); } catch { S = null; }
+  if (S?.v !== 2) { S = K.bosDurum(); kaydet(); } else if (K.tazele(S)) kaydet();
+}
+function kaydet() {
+  const yaz = () => localStorage.setItem(K.KEY, JSON.stringify(S));
+  try { yaz(); } catch { S.list.forEach(l => { l.foto = null; }); try { yaz(); } catch { /* gizli sekme */ } }
+}
+// Başka sekme bir şey değiştirmiş olabilir: önce son hali oku, sonra değiştir.
+function yap(fn) { yukle(); const r = fn(); if (!r?.hata) kaydet(); return r; }
 
-const ui = { a: { v: 'liste', f: 'hepsi', q: 1 }, v: { v: 'ilanlar' } };
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* gizli sekme: kaydetmeden devam */ } };
-const get = id => S.list.find(l => l.id === id);
-const left = l => l.total - S.book.filter(b => b.l === l.id).reduce((t, b) => t + b.q, 0);
-const open = l => l.until > Date.now() && left(l) > 0;
-const ucretsizAlinan = () => S.book.filter(b => !get(b.l).price && new Date(b.at).toDateString() === new Date().toDateString()).reduce((t, b) => t + b.q, 0);
-const fiyat = l => l.price ? `${l.price} TL <s>${l.old} TL</s>` : 'Ücretsiz';
-const kalan = l => {
-  const m = Math.ceil((l.until - Date.now()) / DK);
-  return m <= 30 ? `<span class="soon">Son ${m} dakika</span>` : `en geç ${saat(l.until)}`;
+const ui = { ara: '', tur: 'hepsi', veg: false, sira: 'yakin', gorunum: 'liste', q: 1 };
+const yol = () => location.hash.replace(/^#\/?/, '').split('/');
+const git = h => { if (location.hash === h) ciz(); else location.hash = h; };
+
+/* ---------- Ortak parçalar ---------- */
+const SEKIL = {
+  corba: '<path d="M12 34h56c0 17-12 28-28 28S12 51 12 34Z" fill="#2C1838"/><ellipse cx="40" cy="34" rx="28" ry="7" fill="#F4B72F"/><path d="M31 22c-4-5 4-7 0-12M41 22c-4-5 4-7 0-12M51 22c-4-5 4-7 0-12" stroke="#2C1838" stroke-width="3" fill="none" stroke-linecap="round"/>',
+  yemek: '<circle cx="40" cy="40" r="29" fill="#FBF7F0"/><circle cx="40" cy="40" r="21" fill="#EFE7D8"/><path d="M38 38V20a19 19 0 0 0-17 22Z" fill="#D8492B"/><path d="M42 38h17a19 19 0 0 1-37 7Z" fill="#F4B72F"/>',
+  firin: '<ellipse cx="40" cy="44" rx="29" ry="18" fill="#C9812F"/><path d="m24 36 7 15M37 32l7 19M51 33l5 14" stroke="#FBE0A6" stroke-width="4" stroke-linecap="round"/>',
+  meyve: '<circle cx="31" cy="46" r="18" fill="#D8492B"/><circle cx="52" cy="48" r="15" fill="#F4B72F"/><path d="M31 29c0-8 5-13 11-14" stroke="#2C1838" stroke-width="3.5" fill="none" stroke-linecap="round"/><path d="M40 22c8-7 15-4 18-1-6 5-12 6-18 1Z" fill="#55753C"/>',
+  paket: '<path d="M18 28h44l-5 36H23Z" fill="#C9812F"/><path d="M14 20h52v9H14Z" fill="#2C1838"/><circle cx="40" cy="46" r="8" fill="#FBF7F0"/>',
 };
-const uzak = l => l.dist < 1000 ? l.dist + ' m' : (l.dist / 1000).toLocaleString('tr-TR') + ' km';
+const resim = (l, c = '') => l.foto ? `<img class="resim ${c}" src="${esc(l.foto)}" alt="">` : `<svg class="resim ${c}" viewBox="0 0 80 80" aria-hidden="true">${SEKIL[l.cat]}</svg>`;
+const fiyatYaz = l => { const f = K.fiyat(l); return f ? `${f} TL <s>${l.old} TL</s>` : 'Ücretsiz'; };
+function sure(l, ic) {
+  if (l.kapali) return 'Durduruldu';
+  const m = Math.ceil((l.until - Date.now()) / K.DK);
+  return m <= 0 ? 'Süresi doldu' : m <= 30 ? `<b class="acil">Son ${m} dakika</b>` : `${ic ? 'en' : 'En'} geç ${saat(l.until)}`;
+}
+const bas = (t, geri, ek = '') => `<div class="bas">${geri ? `<a class="geri" href="${geri}">Geri</a>` : ''}<h1>${t}</h1>${ek}</div>`;
+const bos = t => `<p class="bos">${t}</p>`;
+const satir = L => `<dl>${L.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl>`;
+const btn = (is, t, id = '', c = 'ikinci') => `<button type="button" class="${c}" data-is="${is}" data-id="${id}">${t}</button>`;
+const hataYeri = '<p class="hata" role="alert"></p>';
 
-/* ---- Yemek alan ---- */
-const A = {
-  liste() {
-    const f = ui.a.f;
-    const L = S.list.filter(open).filter(l => f === 'hepsi' || (f === 'ucretsiz') === !l.price).sort((x, y) => x.dist - y.dist);
-    const chip = (k, t) => `<button type="button" data-act="filtre" data-k="${k}" aria-pressed="${f === k}">${t}</button>`;
-    return `<div class="bar"><h3>Yakınımdaki yemekler</h3></div><div class="body">
-      <div class="chips">${chip('hepsi', 'Hepsi')}${chip('ucretsiz', 'Ücretsiz')}${chip('indirimli', 'İndirimli')}</div>
-      ${L.map(l => `<button type="button" class="card ${l.price ? 'paid' : ''}" data-act="ac" data-id="${l.id}">
-        <span class="row"><b>${esc(l.food)}</b><span class="price">${fiyat(l)}</span></span>
-        <small>${esc(l.place)}, ${uzak(l)}</small><small>${left(l)} porsiyon kaldı, ${kalan(l)}</small></button>`).join('')
-        || '<p class="empty">Şu an yakında yemek yok. Eklenince burada görünür.</p>'}</div>${tabs('liste')}`;
-  },
-  detay() {
-    const l = get(ui.a.id), max = Math.min(left(l), l.price ? 5 : GUNLUK - ucretsizAlinan());
-    const q = ui.a.q = Math.max(1, Math.min(ui.a.q, max));
-    return `<div class="bar"><button type="button" class="back" data-act="git" data-v="liste">Geri</button></div><div class="body">
-      <h3 class="big">${esc(l.food)}</h3><p>${esc(l.place)}, ${uzak(l)}</p>
-      <dl><div><dt>Fiyat</dt><dd>${fiyat(l)}</dd></div><div><dt>Son teslim saati</dt><dd>${saat(l.until)}</dd></div>
-      <div><dt>Kalan</dt><dd>${left(l)} porsiyon</dd></div><div><dt>Durumu</dt><dd>${esc(l.info)}</dd></div>
-      <div><dt>Alerjen</dt><dd>${esc(l.alerjen)}</dd></div></dl>
-      ${max < 1 ? (open(l) ? `<p>Bugünkü ${GUNLUK} ücretsiz porsiyon hakkını kullandın. Yarın tekrar alabilirsin.</p>` : '<p>Bu yemek bitti veya süresi doldu.</p>') : `
-      <div class="qty"><span>Kaç porsiyon?</span><div><button type="button" data-act="adet" data-n="-1" aria-label="Azalt" ${q <= 1 ? 'disabled' : ''}>−</button><output>${q}</output><button type="button" data-act="adet" data-n="1" aria-label="Artır" ${q >= max ? 'disabled' : ''}>+</button></div></div>
-      <form data-form="ayir" novalidate>${!l.price && !S.onay ? `<label>Dernek kodun<input type="text" name="kod" inputmode="numeric" maxlength="4" autocomplete="off"></label>
-      <p class="fine" style="margin:-8px 0 14px">Kodu dernek veya belediye bir kez verir. Prototip için: ${DERNEK_KODU}</p>` : ''}
-      <p class="err" role="alert"></p><button class="main">${l.price ? `Ayırt, ${l.price * q} TL` : 'Ayırt'}</button></form>`}</div>`;
+/* ---------- Alıcı ---------- */
+function bulunan() {
+  const a = ui.ara.toLocaleLowerCase('tr');
+  return S.list.filter(l => K.suresiVar(l))
+    .filter(l => ui.tur === 'hepsi' || (ui.tur === 'takip' ? S.ben.takip.includes(l.yer) : (ui.tur === 'ucretsiz') === !l.price))
+    .filter(l => (!ui.veg || l.veg) && !l.alerjen.some(x => S.ben.kacin.includes(x)))
+    .filter(l => !a || (l.food + ' ' + K.yer(S, l.yer).ad).toLocaleLowerCase('tr').includes(a))
+    .sort((x, y) => (K.kalan(S, y) > 0) - (K.kalan(S, x) > 0) || (ui.sira === 'fiyat' ? K.fiyat(x) - K.fiyat(y) : ui.sira === 'sure' ? x.until - y.until : K.uzaklik(K.yer(S, x.yer)) - K.uzaklik(K.yer(S, y.yer))));
+}
+const kart = l => { const y = K.yer(S, l.yer), k = K.kalan(S, l);
+  return `<a class="kart ${k ? '' : 'bitti'}" href="#/al/yemek/${l.id}">${resim(l)}<span class="kb"><span class="ad">${esc(l.food)}</span><span>${esc(y.ad)}, ${km(K.uzaklik(y))}</span><span>${k ? `${k} porsiyon kaldı` : 'Bitti'}, ${sure(l, true)}</span></span><span class="fiyat">${fiyatYaz(l)}</span></a>`; };
+const sonuc = () => { const L = bulunan(); return L.map(kart).join('') || bos('Aramana uyan yemek yok. Filtreleri değiştirip tekrar bakabilirsin.'); };
+const secili = (g, k, t) => `<button type="button" data-is="filtre" data-g="${g}" data-k="${k}" aria-pressed="${String(ui[g]) === String(k)}">${t}</button>`;
+
+const AL = {
+  '': () => `${bas('Yakındaki yemekler', '', `<div class="gecis">${secili('gorunum', 'liste', 'Liste')}${secili('gorunum', 'harita', 'Harita')}</div>`)}
+    <input type="search" id="ara" placeholder="Yemek veya işletme ara" aria-label="Yemek veya işletme ara" value="${esc(ui.ara)}">
+    <div class="cipler">${secili('tur', 'hepsi', 'Hepsi')}${secili('tur', 'ucretsiz', 'Ücretsiz')}${secili('tur', 'indirimli', 'İndirimli')}${secili('tur', 'takip', 'Takip')}
+    <button type="button" data-is="veg" aria-pressed="${ui.veg}">Vejetaryen</button></div>
+    <label class="sira">Sırala <select id="sira">${[['yakin', 'En yakın'], ['sure', 'Süresi az kalan'], ['fiyat', 'En ucuz']].map(([k, t]) => `<option value="${k}" ${ui.sira === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <div id="sonuc">${sonuc()}</div>`,
+  yemek(id) {
+    const l = K.ilan(S, id); if (!l) return yok('#/al');
+    const y = K.yer(S, l.yer), k = K.kalan(S, l), p = K.puan(S, y.id), hak = l.price ? 10 : K.GUNLUK - K.bugunUcretsiz(S), max = Math.min(k, hak), [e, b] = K.konum(S, y);
+    ui.q = Math.max(1, Math.min(ui.q, max));
+    let alt;
+    if (!K.suresiVar(l)) alt = bos('Bu ilan kapandı.');
+    else if (!k) alt = S.bekle.includes(l.id) ? bos('Yer açılırsa haber vereceğiz.') : `<p>Bu yemek bitti. Biri iptal ederse yer açılabilir.</p>${btn('bekle', 'Yer açılırsa haber ver', l.id, 'ana')}`;
+    else if (!l.price && S.ben.hak !== 'var') alt = S.ben.hak === 'bekliyor' ? '<p class="kutu">Başvurun dernekte bekliyor. Onaylanınca bu yemeği ayırtabilirsin.</p>' : '<p class="kutu">Ücretsiz yemekler dernek onayı olan kişiler için. Bir kez başvurman yeterli.</p><a class="ana" href="#/al/profil">Başvur</a>';
+    else if (max < 1) alt = bos('Bugünkü 2 ücretsiz porsiyon hakkını kullandın. Yarın tekrar alabilirsin.');
+    else alt = `<form data-form="ayir" data-id="${l.id}" novalidate><div class="adet"><span>Kaç porsiyon?</span><div><button type="button" data-is="adet" data-n="-1" aria-label="Azalt">−</button><output data-max="${max}" data-tl="${K.fiyat(l)}">${ui.q}</output><button type="button" data-is="adet" data-n="1" aria-label="Artır">+</button></div></div>
+      ${l.price ? '' : '<label class="onay"><input type="checkbox" name="kurye"><span>Gelemiyorum, gönüllü getirsin (ücretsiz)</span></label><label data-kurye hidden>Adresin<input type="text" name="adres" maxlength="120" autocomplete="street-address"></label>'}
+      ${hataYeri}<button class="ana">${l.price ? `Ayırt, ${K.fiyat(l) * ui.q} TL` : 'Ayırt'}</button>${l.price ? '<p class="ince">Deneme sürümünde ödeme alınmaz.</p>' : ''}</form>`;
+    return `${bas('', '#/al')}<div class="iki"><div>${resim(l, 'buyuk')}</div><div><h1>${esc(l.food)}</h1><p class="fiyat iri">${fiyatYaz(l)}</p>
+      ${l.dus && K.suresiVar(l) ? '<p class="ince">Fiyatı saat ilerledikçe düşer. Ayırttığın andaki fiyat geçerli olur.</p>' : ''}
+      ${satir([['Kalan', `${k} porsiyon`], ['Teslim', sure(l)], ['Durumu', esc(l.info)], ['Alerjen', l.alerjen.length ? esc(l.alerjen.join(', ')) : 'Belirtilmedi'], ['Vejetaryen', l.veg ? 'Evet' : 'Hayır']])}
+      <div class="yer"><div><strong>${esc(y.ad)}</strong><p>${y.tur}, ${km(K.uzaklik(y))}${p ? `, ${p.ort.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} puan (${p.n})` : ''}</p></div>
+      <button type="button" class="ikinci" data-is="takip" data-id="${y.id}" aria-pressed="${S.ben.takip.includes(y.id)}">${S.ben.takip.includes(y.id) ? 'Takiptesin' : 'Takip et'}</button></div>
+      <p><a href="https://www.openstreetmap.org/?mlat=${e.toFixed(5)}&mlon=${b.toFixed(5)}#map=17/${e.toFixed(5)}/${b.toFixed(5)}" target="_blank" rel="noopener">Haritada aç</a></p>${alt}</div></div>`;
   },
   kodlar() {
-    const B = S.book.slice().reverse();
-    return `<div class="bar"><h3>Kodlarım</h3></div><div class="body">${B.map(b => {
-      const l = get(b.l), gec = !b.ok && l.until < Date.now();
-      return `<button type="button" class="card" data-act="kod" data-id="${b.id}"><span class="row"><b>${esc(l.food)}</b><span class="price">${b.ok ? 'Alındı' : gec ? 'Süresi doldu' : b.kod}</span></span>
-      <small>${esc(l.place)}, ${b.q} porsiyon</small></button>`;
-    }).join('') || '<p class="empty">Henüz yemek ayırtmadın.</p>'}</div>${tabs('kodlar')}`;
+    const D = { ayrildi: '', yolda: 'Yolda', gecti: 'Süresi geçti', alindi: 'Alındı', iptal: 'İptal' };
+    const B = S.book.filter(b => b.kim === 'ben').reverse();
+    return bas('Kodlarım') + (B.map(b => { const l = K.ilan(S, b.l), d = K.durum(S, b); return `<a class="kart ${['ayrildi', 'yolda'].includes(d) ? '' : 'bitti'}" href="#/al/kod/${b.id}">${resim(l)}<span class="kb"><span class="ad">${esc(l.food)}</span><span>${esc(K.yer(S, l.yer).ad)}, ${b.q} porsiyon</span></span><span class="fiyat">${D[d] || b.kod}</span></a>`; }).join('') || bos('Henüz yemek ayırtmadın.') + '<a class="ana dar" href="#/al">Yemeklere bak</a>');
   },
-  kod() {
-    const b = S.book.find(x => x.id === ui.a.id), l = get(b.l);
-    return `<div class="bar"><button type="button" class="back" data-act="git" data-v="kodlar">Kodlarım</button></div><div class="body">
-      <h3 class="big">${b.ok ? 'Afiyet olsun' : 'Yemeğin ayrıldı'}</h3>
-      <p>${b.ok ? 'Yemek teslim edildi.' : `${saat(l.until)} olmadan git ve bu kodu göster.`}</p>
-      ${b.ok ? '' : `<div class="code">${b.kod}</div>`}
-      <dl><div><dt>Yer</dt><dd>${esc(l.place)}, ${uzak(l)}</dd></div><div><dt>Yemek</dt><dd>${esc(l.food)}</dd></div><div><dt>Porsiyon</dt><dd>${b.q}</dd></div></dl>
-      ${b.ok ? '' : '<button type="button" class="second" data-act="iptal">Gelemeyeceğim, iptal et</button>'}</div>`;
+  kod(id) {
+    const b = K.kayit(S, id); if (!b) return yok('#/al/kodlar');
+    const l = K.ilan(S, b.l), y = K.yer(S, l.yer), d = K.durum(S, b), adim = ['bekliyor', 'ustlenildi', 'yolda', 'bitti'].indexOf(b.kurye);
+    const ust = { ayrildi: 'Yemeğin ayrıldı', yolda: 'Yemeğin yolda', gecti: 'Süresi geçti', alindi: 'Afiyet olsun', iptal: 'İptal edildi' }[d];
+    return `${bas(ust, '#/al/kodlar')}<div class="dar">
+      ${d === 'ayrildi' && !b.kurye ? `<p>${saat(l.until)} olmadan git ve bu kodu göster.</p><div class="kod">${b.kod}</div>` : ''}
+      ${b.kurye && d !== 'iptal' ? `<ol class="adim">${['Gönüllü aranıyor', 'Gönüllü bulundu', 'Yemek yolda', 'Teslim edildi'].map((t, i) => `<li class="${i < adim ? 'gecti' : i === adim ? 'simdi' : ''}">${t}</li>`).join('')}</ol>` : ''}
+      ${satir([['Yer', `${esc(y.ad)}, ${km(K.uzaklik(y))}`], ['Yemek', esc(l.food)], ['Porsiyon', b.q], ['Tutar', b.tl ? b.tl + ' TL' : 'Ücretsiz'], ...(b.adres ? [['Adres', esc(b.adres)]] : [])])}
+      ${d === 'ayrildi' ? btn('iptal', 'İptal et', b.id) : ''}
+      ${d === 'alindi' ? `<h2>Yemek nasıldı?</h2><div class="puan" role="group" aria-label="Puan ver">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-is="puan" data-id="${b.id}" data-n="${n}" aria-pressed="${b.puan === n}">${n}</button>`).join('')}</div><p class="ince">1 kötü, 5 çok iyi</p>
+        ${b.sorun ? '<p class="kutu">Sorunu bildirdin. İlan durduruldu, işletmeye ve derneğe haber verildi.</p>' : `<details><summary>Yemekte sorun vardı</summary><form data-form="sorun" data-id="${b.id}" novalidate><label>Ne oldu?<input type="text" name="t" maxlength="150"></label>${hataYeri}<button class="ikinci">Bildir ve ilanı durdur</button></form></details>`}` : ''}</div>`;
   },
-};
-const tabs = v => `<div class="tabs"><button type="button" data-act="git" data-v="liste" ${v === 'liste' ? 'aria-current="page"' : ''}>Yemekler</button><button type="button" data-act="git" data-v="kodlar" ${v === 'kodlar' ? 'aria-current="page"' : ''}>Kodlarım</button></div>`;
-
-/* ---- Yemek veren ---- */
-const V = {
-  ilanlar() {
-    const L = S.list.filter(l => l.place === ME).sort((x, y) => y.id - x.id);
-    const verilen = S.book.filter(b => b.ok && get(b.l).place === ME).reduce((t, b) => t + b.q, 0);
-    return `<div class="bar"><h3>${ME}</h3></div><div class="body">
-      <p class="sum">Bugün teslim edilen: <strong>${verilen} porsiyon</strong></p>
-      <button type="button" class="main" data-act="git" data-v="ekle">Yemek ekle</button>
-      <button type="button" class="second" data-act="git" data-v="teslim" style="margin-bottom:22px">Kod gir, teslim et</button>
-      ${L.map(l => { const t = S.book.filter(b => b.l === l.id && b.ok).reduce((n, b) => n + b.q, 0), a = l.total - left(l) - t;
-        return `<div class="card"><span class="row"><b>${esc(l.food)}</b><span class="price">${l.price ? l.price + ' TL' : 'Ücretsiz'}</span></span>
-        <small>${l.until > Date.now() ? kalan(l) : 'Süresi doldu'}</small><small>${left(l)} kaldı, ${a} ayrıldı, ${t} teslim edildi</small></div>`; }).join('')}</div>`;
-  },
-  ekle: () => `<div class="bar"><button type="button" class="back" data-act="git" data-v="ilanlar">Geri</button><h3>Yemek ekle</h3></div><div class="body">
-    <form data-form="ekle" novalidate>
-    <label>Ne kaldı?<input type="text" name="food" maxlength="50" autocomplete="off" placeholder="Örneğin kuru fasulye ve pilav"></label>
-    <div class="two"><label>Kaç porsiyon?<input type="number" name="total" min="1" max="500" value="10" inputmode="numeric"></label>
-    <label>Ne kadar süre?<select name="dk"><option value="60">1 saat</option><option value="90">1,5 saat</option><option value="120" selected>2 saat</option></select></label></div>
-    <div class="two"><label>Nasıl bekliyor?<select name="tip"><option value="sicak">Sıcak</option><option value="soguk">Soğuk</option><option value="paket">Paketli ürün</option></select></label>
-    <label data-only="isi">Sıcaklık (°C)<input type="number" name="isi" value="68" inputmode="numeric"></label></div>
-    <label>Alerjen<input type="text" name="alerjen" maxlength="50" autocomplete="off" placeholder="Yoksa boş bırak"></label>
-    <div class="two"><label>Ücret<select name="ucret"><option value="0">Ücretsiz</option><option value="1">İndirimli</option></select></label></div>
-    <div class="two" data-only="fiyat" hidden><label>Eski fiyat (TL)<input type="number" name="old" min="1" inputmode="numeric"></label><label>Yeni fiyat (TL)<input type="number" name="price" min="1" inputmode="numeric"></label></div>
-    <label class="check"><input type="checkbox" name="temiz"><span>Bu yemek servise çıkmadı, tabaktan veya masadan dönmedi.</span></label>
-    <p class="err" role="alert"></p><button class="main">Yayınla</button></form></div>`,
-  teslim: () => `<div class="bar"><button type="button" class="back" data-act="git" data-v="ilanlar">Geri</button><h3>Teslim et</h3></div><div class="body">
-    <form data-form="teslim" novalidate><label>Gelen kişinin kodu<input class="codein" type="text" name="kod" inputmode="numeric" maxlength="4" autocomplete="off"></label>
-    <p class="err" role="alert"></p><button class="main">Teslim et</button></form></div>`,
-  tamam() {
-    const b = S.book.find(x => x.id === ui.v.id), l = get(b.l);
-    return `<div class="bar"><h3>Kod doğru</h3></div><div class="body"><h3 class="big">${b.q} porsiyon ver</h3><p style="margin-bottom:22px">${esc(l.food)}</p>
-      <button type="button" class="main" data-act="git" data-v="teslim">Sıradaki kod</button><button type="button" class="second" data-act="git" data-v="ilanlar">Bitti</button></div>`;
+  profil() {
+    const B = S.book.filter(b => b.kim === 'ben' && b.st === 'alindi'), n = B.reduce((t, b) => t + b.q, 0), kar = B.reduce((t, b) => t + (b.tl ? K.ilan(S, b.l).old * b.q - b.tl : 0), 0);
+    return `${bas('Profil')}<div class="iki esit"><section><h2>Ücretsiz yemek hakkı</h2>
+      ${S.ben.hak === 'var' ? `<p class="kutu">Onaylı. Bugün ${Math.max(0, K.GUNLUK - K.bugunUcretsiz(S))} porsiyon hakkın var.</p>` : S.ben.hak === 'bekliyor' ? '<p class="kutu">Başvurun dernekte bekliyor.</p>' : `
+      <p>Başvurunu dernek inceler. İşletmeler bu bilgileri görmez.</p><form data-form="basvur" novalidate><label>Adın<input type="text" name="ad" maxlength="40" autocomplete="given-name"></label><div class="yan"><label>Mahallen<input type="text" name="mahalle" maxlength="40"></label><label>Evde kaç kişi?<input type="number" name="kisi" value="1" min="1" max="20"></label></div>${hataYeri}<button class="ana">Başvur</button></form>`}
+      ${S.ben.hak === 'var' ? '' : `<details><summary>Dernek kodum var</summary><form data-form="dkod" novalidate><label>Kod<input type="text" name="kod" inputmode="numeric" maxlength="4"></label><p class="ince">Deneme kodu: ${K.DERNEK_KODU}</p>${hataYeri}<button class="ikinci">Onayla</button></form></details>`}
+      <h2>Şimdiye kadar</h2>${satir([['Aldığın yemek', `${n} porsiyon`], ['Cebinde kalan', `${kar} TL`]])}</section>
+      <section><h2>Yemediğim şeyler</h2><p>İşaretlediklerini içeren yemekler listede çıkmaz.</p><div class="cipler">${K.ALERJENLER.map(a => `<button type="button" data-is="kacin" data-k="${a}" aria-pressed="${S.ben.kacin.includes(a)}">${a}</button>`).join('')}</div>
+      <h2>Bildirimler</h2><label>Yeni yemek eklenince<select id="bildirim"><option value="hepsi" ${S.ben.bildirim === 'hepsi' ? 'selected' : ''}>Hepsini haber ver</option><option value="takip" ${S.ben.bildirim === 'takip' ? 'selected' : ''}>Sadece takip ettiklerimi haber ver</option></select></label>
+      <h2>Konum</h2><p>İzin verirsen örnek işletmeler bulunduğun yerin çevresine taşınır. Konumun bu cihazda kalır, harita görüntüsü OpenStreetMap’ten gelir.</p>${btn('konum', 'Konumumu kullan')}</section></div>`;
   },
 };
+const yok = g => bas('Bulunamadı', g) + bos('Bu kayıt silinmiş olabilir.');
 
-const draw = k => { $(k).innerHTML = (k === 'a' ? A : V)[ui[k].v](); };
-const go = (k, v, x) => { Object.assign(ui[k], { v }, x); draw(k); };
-const timers = {};
-function toast(k, t) {
-  const el = $('toast-' + k); el.textContent = t; el.classList.add('on');
-  clearTimeout(timers[k]); timers[k] = setTimeout(() => el.classList.remove('on'), 3500);
+/* ---------- İşletme ---------- */
+const VER = {
+  '': () => {
+    const L = S.list.filter(l => l.yer === S.isletme).sort((a, b) => K.suresiVar(b) - K.suresiVar(a) || b.id - a.id);
+    return `${bas('İlanlar', '', `<label class="sira">İşletme <select id="isletme">${S.yer.map(y => `<option value="${y.id}" ${y.id === S.isletme ? 'selected' : ''}>${esc(y.ad)}</option>`).join('')}</select></label>`)}
+      <div class="yan dar"><a class="ana" href="#/ver/ekle">Yemek ekle</a><a class="ikinci" href="#/ver/teslim">Kod gir</a></div>
+      ${L.map(l => { const v = S.book.filter(b => b.l === l.id && b.verildi).reduce((t, b) => t + b.q, 0), k = K.kalan(S, l);
+        return `<a class="kart ${K.suresiVar(l) ? '' : 'bitti'}" href="#/ver/ilan/${l.id}">${resim(l)}<span class="kb"><span class="ad">${esc(l.food)}</span><span>${k} kaldı, ${l.total - k - v} ayrıldı, ${v} verildi</span><span>${sure(l)}</span></span><span class="fiyat">${fiyatYaz(l)}</span></a>`; }).join('') || bos('Henüz ilan yok.')}`;
+  },
+  ekle: () => {
+    const T = Object.keys(S.artan[S.isletme] || {}).slice(0, 4);
+    return `${bas('Yemek ekle', '#/ver')}<form class="dar" data-form="ekle" novalidate>
+      ${T.length ? `<p class="etiket">Daha önce eklediklerin</p><div class="cipler">${T.map(t => `<button type="button" data-is="sablon" data-k="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+      <label>Ne kaldı?<input type="text" name="food" maxlength="60" autocomplete="off"></label>
+      <div class="yan"><label>Türü<select name="cat">${Object.entries(K.TURLER).map(([k, t]) => `<option value="${k}" ${k === 'yemek' ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Kaç porsiyon?<input type="number" name="total" min="1" max="500" value="10"></label></div>
+      <div class="yan"><label>Nasıl bekliyor?<select name="sakla"><option value="sicak">Sıcak</option><option value="soguk">Soğuk</option><option value="oda">Oda sıcaklığında</option></select></label><label data-isi>Sıcaklık (°C)<input type="number" name="isi" value="68"></label></div>
+      <label>Ne kadar yayında kalsın?<select name="dk"><option value="60">1 saat</option><option value="90">1,5 saat</option><option value="120" selected>2 saat</option><option value="240">4 saat (pişmiş yemekte olmaz)</option></select></label>
+      <p class="etiket">Alerjenler</p><div class="kutular">${K.ALERJENLER.map(a => `<label class="onay"><input type="checkbox" name="alerjen" value="${a}"><span>${a}</span></label>`).join('')}</div>
+      <label class="onay"><input type="checkbox" name="veg"><span>Vejetaryen</span></label>
+      <label>Ücret<select name="ucretli"><option value="">Ücretsiz ver</option><option value="1">İndirimli sat</option></select></label>
+      <div data-ucret hidden><div class="yan"><label>Eski fiyat (TL)<input type="number" name="old" min="1"></label><label>Yeni fiyat (TL)<input type="number" name="price" min="5"></label></div><label class="onay"><input type="checkbox" name="dus" checked><span>Saat ilerledikçe ucuzlasın (yarıda %25, son 30 dakikada %50)</span></label></div>
+      <label>Fotoğraf (isteğe bağlı)<input type="file" name="foto" accept="image/*"></label>
+      <label class="onay"><input type="checkbox" name="temiz"><span>Bu yemek servise çıkmadı, tabaktan veya masadan dönmedi.</span></label>
+      ${hataYeri}<button class="ana">Yayınla</button></form>`;
+  },
+  ilan(id) {
+    const l = K.ilan(S, id); if (!l || l.yer !== S.isletme) return yok('#/ver');
+    const B = S.book.filter(b => b.l === l.id && b.st !== 'iptal');
+    return `${bas(esc(l.food), '#/ver')}<div class="iki esit"><section>${satir([['Fiyat', fiyatYaz(l)], ['Teslim', sure(l)], ['Durumu', esc(l.info)], ['Kalan', K.kalan(S, l) + ' porsiyon']])}
+      ${K.suresiVar(l) ? `<div class="adet"><span>Porsiyonu değiştir</span><div><button type="button" data-is="porsiyon" data-id="${l.id}" data-n="-1" aria-label="Bir azalt">−</button><button type="button" data-is="porsiyon" data-id="${l.id}" data-n="1" aria-label="Bir artır">+</button></div></div>${btn('kapat', 'İlanı kapat', l.id)}` : ''}</section>
+      <section><h2>Ayıranlar</h2>${B.map(b => `<div class="sat"><span>${b.kim === 'dernek' ? 'Dernek' : b.kurye ? 'Gönüllü alacak' : 'Alıcı'}, ${b.q} porsiyon</span><strong>${b.verildi ? 'Verildi' : K.durum(S, b) === 'gecti' ? 'Gelmedi' : 'Bekliyor'}</strong></div>${b.sorun ? `<p class="hata">Sorun: ${esc(b.sorun)}</p>` : ''}`).join('') || bos('Henüz ayıran yok.')}<p class="ince">Kimin ücretsiz aldığı burada yazmaz.</p></section></div>`;
+  },
+  teslim: () => `${bas('Kod gir', '#/ver')}<form class="dar" data-form="teslim" novalidate><label>Gelen kişinin 4 haneli kodu<input class="kodgir" type="text" name="kod" inputmode="numeric" maxlength="4" autocomplete="off"></label>${hataYeri}<button class="ana">Teslim et</button></form>`,
+  tamam(id) { const b = K.kayit(S, id); if (!b) return yok('#/ver'); return `${bas('Kod doğru')}<div class="dar"><p class="irimetin">${b.q} porsiyon ${esc(K.ilan(S, b.l).food)}</p><a class="ana" href="#/ver/teslim">Sıradaki kod</a><a class="ikinci" href="#/ver">Bitti</a></div>`; },
+  rapor() {
+    const r = K.rapor(S, S.isletme), m = Math.max(...r.gun, 1), g = i => i === 6 ? 'Bugün' : new Date(Date.now() - (6 - i) * 864e5).toLocaleDateString('tr-TR', { weekday: 'short' }), p = K.puan(S, S.isletme);
+    return `${bas('Rapor')}<div class="iki esit"><section><h2>Son 7 günde verilen porsiyon: ${r.hafta}</h2><div class="grafik">${r.gun.map((n, i) => `<div><span>${n}</span><i style="height:${Math.round(n / m * 150)}px"></i><small>${g(i)}</small></div>`).join('')}</div><p class="ince">Önceki 6 gün örnek veridir, bugün senin girdiklerindir.</p></section>
+      <section><h2>Bugün</h2>${satir([['Verilen', `${r.gun[6]} porsiyon`], ['Satıştan kalan', `${r.gelir} TL`], ['Puan', p ? p.ort.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : 'Henüz yok']])}
+      <h2>En çok artan yemekler</h2>${r.artan.length ? satir(r.artan.map(([a, n]) => [esc(a), n + ' porsiyon'])) + '<p class="ince">Sürekli artan yemeği biraz daha az pişirmek israfı baştan azaltır.</p>' : bos('Yemek ekledikçe burada görünür.')}</section></div>`;
+  },
+};
+
+/* ---------- Gönüllü ve dernek ---------- */
+const GONULLU = {
+  '': () => {
+    const B = S.book.filter(b => b.kurye), acik = B.filter(b => b.kurye === 'bekliyor' && K.durum(S, b) === 'ayrildi'), bende = B.filter(b => b.kurye === 'yolda' || (b.kurye === 'ustlenildi' && K.durum(S, b) === 'ayrildi')), biten = B.filter(b => b.kurye === 'bitti').length;
+    const is = (b, ic) => { const l = K.ilan(S, b.l), y = K.yer(S, l.yer); return `<div class="is">${resim(l)}<div><strong>${b.q} porsiyon ${esc(l.food)}</strong><p>${esc(y.ad)}, ${km(K.uzaklik(y))}. ${b.kurye === 'yolda' ? '' : sure(l)}</p>${ic(b)}</div></div>`; };
+    return `${bas('Taşıma istekleri')}<div class="iki esit"><section><h2>Üstlendiklerin</h2>${bende.map(b => is(b, b => b.kurye === 'yolda' ? `<p>Adres: <strong>${esc(b.adres)}</strong></p>${btn('ulastir', 'Teslim ettim', b.id, 'ana')}` : `<p>İşletmede bu kodu göster:</p><div class="kod kucuk">${b.kod}</div>${btn('birak', 'Bırak', b.id)}`)).join('') || bos('Şu an üstlendiğin iş yok.')}</section>
+      <section><h2>Açık istekler</h2>${acik.map(b => is(b, b => btn('ustlen', 'Ben götürürüm', b.id, 'ana'))).join('') || bos('Şu an bekleyen istek yok.')}<p class="ince">Alıcının adresini yemeği işletmeden aldıktan sonra görürsün. Bugüne kadar ${biten} teslimat yaptın.</p></section></div>`;
+  },
+};
+const DERNEK = {
+  '': () => {
+    const B = S.basvuru.filter(b => b.st === 'bekliyor'), E = S.basvuru.filter(b => b.st !== 'bekliyor');
+    return `${bas('Başvurular')}<div class="iki esit"><section><h2>Bekleyen (${B.length})</h2>${B.map(b => `<div class="is"><div><strong>${esc(b.ad)}</strong><p>${esc(b.mahalle)}, ${b.kisi} kişi</p><div class="yan">${btn('onayla', 'Onayla', b.id, 'ana')}${btn('reddet', 'Reddet', b.id)}</div></div></div>`).join('') || bos('Bekleyen başvuru yok.')}</section>
+      <section><h2>Sonuçlananlar</h2>${E.map(b => `<div class="sat"><span>${esc(b.ad)}</span><strong>${b.st === 'onay' ? 'Onaylı' : 'Reddedildi'}</strong></div>`).join('') || bos('Henüz yok.')}</section></div>`;
+  },
+  yemekler: () => {
+    const L = S.list.filter(l => !l.price && K.acik(S, l)).sort((a, b) => a.until - b.until), B = S.book.filter(b => b.kim === 'dernek').reverse();
+    return `${bas('Toplu alma')}<div class="iki esit"><section><h2>Ücretsiz yemekler</h2>${L.map(l => `<div class="is">${resim(l)}<div><strong>${esc(l.food)}</strong><p>${esc(K.yer(S, l.yer).ad)}. ${sure(l)}</p>${btn('toplu', `Kalan ${K.kalan(S, l)} porsiyonu al`, l.id, 'ana')}</div></div>`).join('') || bos('Şu an ücretsiz yemek yok.')}</section>
+      <section><h2>Alacakların</h2>${B.map(b => `<div class="sat"><span>${b.q} porsiyon ${esc(K.ilan(S, b.l).food)}<br>${esc(K.yer(S, K.ilan(S, b.l).yer).ad)}</span><strong>${b.st === 'alindi' ? 'Alındı' : K.durum(S, b) === 'gecti' ? 'Süresi geçti' : b.kod}</strong></div>`).join('') || bos('Henüz yok.')}</section></div>`;
+  },
+};
+const ROL = {
+  al: { ad: 'Alıcı', v: AL, menu: [['', 'Yemekler'], ['kodlar', 'Kodlarım'], ['profil', 'Profil']] },
+  ver: { ad: 'İşletme', v: VER, menu: [['', 'İlanlar'], ['ekle', 'Yemek ekle'], ['teslim', 'Kod gir'], ['rapor', 'Rapor']] },
+  gonullu: { ad: 'Gönüllü', v: GONULLU, menu: [['', 'İstekler']] },
+  dernek: { ad: 'Dernek', v: DERNEK, menu: [['', 'Başvurular'], ['yemekler', 'Toplu alma']] },
+};
+const giris = () => `<div class="giris"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#EFE7D8"/><path d="M52 52V16a36 36 0 1 1-36 36Z" fill="#F4B72F"/><path d="M46 46H10A36 36 0 0 1 46 10Z" fill="#D8492B"/></svg>
+  <h1>Bugün kalan yemekler</h1><p>İşletmeler kalan yemeği ekler, sen uygun fiyata ya da ücretsiz alırsın.</p>
+  <div class="roller">${[['al', 'Yemek almak istiyorum', 'Yakındaki yemeklere bak ve ayırt'], ['ver', 'İşletmeyim', 'Kalan yemeği ekle, kodla teslim et'], ['gonullu', 'Gönüllüyüm', 'Gelemeyenlere yemek götür'], ['dernek', 'Dernek veya belediyeyim', 'Başvuruları onayla, toplu yemek al']].map(([k, t, a]) => `<a href="#/${k}"><strong>${t}</strong><span>${a}</span></a>`).join('')}</div>
+  <p class="ince">Bu bir deneme sürümü. İşletmeler örnek, kayıtlar yalnızca bu tarayıcıda durur. <button type="button" class="link" data-is="sifirla">Her şeyi sıfırla</button> <a class="genis" href="sunum.html">İki telefonu yan yana aç</a></p></div>`;
+
+/* ---------- Çizim ---------- */
+const benim = rol => S.not.filter(n => n.rol === (rol === 'ver' ? 'ver:' + S.isletme : rol));
+let kirli = false; // formda henüz gönderilmemiş yazı var mı
+function ciz() {
+  kirli = false;
+  const [rol, v = '', id] = yol(), R = ROL[rol];
+  document.body.className = R ? 'rol' : 'ilk';
+  const yeni = R ? benim(rol).filter(n => n.yeni).length : 0;
+  const ana = { yemek: '', kod: 'kodlar', ilan: '', tamam: 'teslim' }[v] ?? v;
+  const menu = R ? R.menu.map(([k, t]) => `<a href="#/${rol}${k && '/' + k}" ${ana === k ? 'aria-current="page"' : ''}>${t}</a>`).join('') : '';
+  $('#ust').innerHTML = R ? `<a class="logo" href="#/">Fazla Yemek</a><nav aria-label="Üst menü">${menu}</nav><a class="rolad" href="#/" aria-label="Rolü değiştir, şu an ${R.ad}">${R.ad}</a><button type="button" class="zil" data-is="bildirimler">Bildirimler${yeni ? ` <b>${yeni}</b>` : ''}</button>` : '';
+  $('#alt').innerHTML = menu; $('#alt').hidden = !R || R.menu.length < 2;
+  const f = R ? (R.v[v] || R.v['']) : giris;
+  $('#icerik').innerHTML = f(+id);
+  const h = rol === 'al' && !v; $('#sayfa').className = h ? 'haritali ' + ui.gorunum : '';
+  $('#harita').hidden = !h; if (h) haritaCiz();
 }
-// Karşı ekran form açıkken yeniden çizilmez, yazılan silinmesin.
-function sync(k) { save(); if (!$(k).querySelector('form')) draw(k); }
+let harita, isaret, merkez;
+function haritaCiz() {
+  if (!window.L) { $('#harita').textContent = 'Harita yüklenemedi. Listeyi kullanabilirsin.'; return; }
+  if (!harita) { $('#harita').textContent = ''; harita = L.map('harita', { scrollWheelZoom: false }); L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(harita); isaret = L.layerGroup().addTo(harita); }
+  if (merkez !== S.center.join()) { harita.setView(S.center, 15); merkez = S.center.join(); }
+  harita.invalidateSize(); isaret.clearLayers();
+  L.circleMarker(S.center, { radius: 8, color: '#fff', weight: 3, fillColor: '#1F5FBF', fillOpacity: 1 }).bindTooltip('Sen').addTo(isaret);
+  const g = Object.groupBy ? Object.groupBy(bulunan().filter(l => K.acik(S, l)), l => l.yer) : bulunan().filter(l => K.acik(S, l)).reduce((a, l) => ((a[l.yer] ||= []).push(l), a), {});
+  for (const [y, X] of Object.entries(g)) { const e = K.yer(S, +y), en = Math.min(...X.map(l => K.fiyat(l)));
+    L.marker(K.konum(S, e), { title: e.ad, icon: L.divIcon({ className: 'pin' + (en ? ' ucretli' : ''), html: en ? en + ' TL' : 'Ücretsiz', iconSize: [78, 32], iconAnchor: [39, 32] }) })
+      .bindPopup(`<strong>${esc(e.ad)}</strong>${X.map(l => `<a href="#/al/yemek/${l.id}">${esc(l.food)}, ${K.fiyat(l) ? K.fiyat(l) + ' TL' : 'ücretsiz'}</a>`).join('')}`).addTo(isaret); }
+}
+let zaman;
+function mesaj(t) { const m = $('#mesaj'); m.textContent = t; m.classList.add('ac'); clearTimeout(zaman); zaman = setTimeout(() => m.classList.remove('ac'), 3500); }
+function sonra(r, ok, h) { if (r?.hata) { mesaj(r.hata); ciz(); return; } if (ok) mesaj(ok); if (h) git(h); else ciz(); }
 
+/* ---------- Olaylar ---------- */
+const IS = {
+  filtre(b) { ui[b.dataset.g] = b.dataset.k; ciz(); },
+  veg() { ui.veg = !ui.veg; ciz(); },
+  takip(b, id) { yap(() => { const t = S.ben.takip; t.includes(id) ? t.splice(t.indexOf(id), 1) : t.push(id); }); ciz(); },
+  kacin(b) { yap(() => { const t = S.ben.kacin, k = b.dataset.k; t.includes(k) ? t.splice(t.indexOf(k), 1) : t.push(k); }); ciz(); },
+  adet(b) { const o = $('output'); ui.q = Math.max(1, Math.min(+o.dataset.max, ui.q + +b.dataset.n)); o.textContent = ui.q; if (+o.dataset.tl) $('form .ana').textContent = `Ayırt, ${o.dataset.tl * ui.q} TL`; },
+  bekle(b, id) { yap(() => { S.bekle.push(id); }); ciz(); },
+  iptal(b, id) { sonra(yap(() => K.iptal(S, id)), 'İptal edildi, porsiyon başkasına açıldı.'); },
+  puan(b, id) { sonra(yap(() => K.puanla(S, id, +b.dataset.n)), 'Puanın kaydedildi.'); },
+  porsiyon(b, id) { sonra(yap(() => K.porsiyon(S, id, +b.dataset.n))); },
+  kapat(b, id) { sonra(yap(() => { K.ilan(S, id).kapali = true; }), 'İlan kapandı.'); },
+  ustlen(b, id) { sonra(yap(() => K.ustlen(S, id)), 'İş sende. Kodu işletmede göster.'); },
+  birak(b, id) { sonra(yap(() => K.birak(S, id))); },
+  ulastir(b, id) { sonra(yap(() => K.ulastir(S, id)), 'Teslimat tamam, teşekkürler.'); },
+  onayla(b, id) { sonra(yap(() => K.karar(S, id, true)), 'Onaylandı.'); },
+  reddet(b, id) { sonra(yap(() => K.karar(S, id, false)), 'Reddedildi.'); },
+  toplu(b, id) { sonra(yap(() => K.toplu(S, id)), 'Ayrıldı. Kod listede.'); },
+  sablon(b) { $('form').food.value = b.dataset.k; $('form').cat.value = /çorba/i.test(b.dataset.k) ? 'corba' : 'yemek'; $('form').total.focus(); },
+  konum() {
+    if (!navigator.geolocation) return mesaj('Bu tarayıcı konum vermiyor.');
+    navigator.geolocation.getCurrentPosition(p => { yap(() => { S.center = [p.coords.latitude, p.coords.longitude]; }); mesaj('Konumun ayarlandı.'); git('#/al'); }, () => mesaj('Konum alınamadı. Tarayıcı iznini kontrol et.'));
+  },
+  bildirimler() {
+    const rol = yol()[0], N = benim(rol), d = $('#pencere');
+    d.innerHTML = `<div class="bas"><h1>Bildirimler</h1><button type="button" class="ikinci" data-is="pkapat">Kapat</button></div>${N.map(n => `<a class="bild ${n.yeni ? 'yeni' : ''}" href="${n.link}" data-is="pkapat"><span>${esc(n.t)}</span><small>${saat(n.at)}</small></a>`).join('') || bos('Henüz bildirim yok.')}`;
+    d.showModal(); yap(() => { benim(rol).forEach(n => { n.yeni = false; }); }); $('.zil b')?.remove();
+  },
+  pkapat() { $('#pencere').close(); },
+  sifirla() { if (!confirm('Eklediğin yemekler, kodlar ve başvurular silinecek. Devam edilsin mi?')) return; S = K.bosDurum(); kaydet(); mesaj('Sıfırlandı.'); ciz(); },
+};
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-act]'); if (!b) return;
-  const k = b.closest('.screen').id, id = +b.dataset.id;
-  switch (b.dataset.act) {
-    case 'git': go(k, b.dataset.v); break;
-    case 'filtre': go(k, 'liste', { f: b.dataset.k }); break;
-    case 'ac': go(k, 'detay', { id, q: 1 }); break;
-    case 'kod': go(k, 'kod', { id }); break;
-    case 'adet': { const i = $('a').querySelector('[name=kod]')?.value; go(k, 'detay', { q: ui.a.q + +b.dataset.n }); const n = $('a').querySelector('[name=kod]'); if (n) n.value = i; break; }
-    case 'iptal': S.book = S.book.filter(x => x.id !== ui.a.id); go(k, 'kodlar'); toast('a', 'İptal edildi, porsiyon başkasına açıldı.'); sync('v'); break;
+  if (e.target === $('#pencere')) return $('#pencere').close();
+  const b = e.target.closest('[data-is]'); if (b) IS[b.dataset.is](b, +b.dataset.id);
+});
+document.addEventListener('input', e => { if (e.target.form) kirli = true; if (e.target.id === 'ara') { ui.ara = e.target.value.trim(); $('#sonuc').innerHTML = sonuc(); haritaCiz(); } });
+document.addEventListener('change', e => {
+  const t = e.target, f = t.form;
+  if (t.id === 'sira') { ui.sira = t.value; ciz(); }
+  if (t.id === 'isletme') { yap(() => { S.isletme = +t.value; }); ciz(); }
+  if (t.id === 'bildirim') yap(() => { S.ben.bildirim = t.value; });
+  if (t.name === 'kurye') f.querySelector('[data-kurye]').hidden = !t.checked;
+  if (t.name === 'ucretli') f.querySelector('[data-ucret]').hidden = !t.value;
+  if (t.name === 'cat' || t.name === 'sakla') {
+    if (t.name === 'cat') f.sakla.value = ['firin', 'meyve'].includes(t.value) ? 'oda' : t.value === 'paket' ? 'soguk' : 'sicak';
+    f.querySelector('[data-isi]').hidden = f.sakla.value === 'oda'; f.isi.value = f.sakla.value === 'soguk' ? 4 : 68;
   }
 });
-
-document.addEventListener('change', e => {
-  const f = e.target.form; if (!f || f.dataset.form !== 'ekle') return;
-  if (e.target.name === 'tip') { f.querySelector('[data-only=isi]').hidden = f.tip.value === 'paket'; f.isi.value = f.tip.value === 'soguk' ? 4 : 68; }
-  if (e.target.name === 'ucret') f.querySelector('[data-only=fiyat]').hidden = f.ucret.value === '0';
-});
-
-const FORMS = {
-  ayir(f) {
-    const l = get(ui.a.id);
-    if (!l.price && !S.onay) { if (f.kod.value.trim() !== DERNEK_KODU) return 'Bu kod doğru değil. Prototipte 2026 yaz.'; S.onay = true; }
-    if (!open(l) || left(l) < ui.a.q) return 'Bu kadar porsiyon kalmadı. Geri dönüp tekrar bak.';
-    let kod; do kod = String(1000 + Math.floor(Math.random() * 9000)); while (S.book.some(b => b.kod === kod));
-    const id = S.next++; S.book.push({ id, l: l.id, q: ui.a.q, kod, at: Date.now(), ok: false });
-    go('a', 'kod', { id }); sync('v');
-    if (l.place === ME) toast('v', `${ui.a.q} porsiyon ayrıldı: ${l.food}`);
-  },
-  ekle(f) {
-    const food = f.food.value.trim(), total = +f.total.value, tip = f.tip.value, isi = +f.isi.value, paid = f.ucret.value === '1', price = +f.price.value, old = +f.old.value;
-    if (!food) return 'Ne kaldığını yaz.';
-    if (!Number.isInteger(total) || total < 1 || total > 500) return 'Porsiyon 1 ile 500 arasında olmalı.';
-    if (tip !== 'paket' && f.isi.value === '') return 'Sıcaklığı yaz.';
-    if (tip === 'sicak' && isi < 65) return 'Sıcak yemek en az 65 °C olmalı. Bu yemek paylaşılamaz.';
-    if (tip === 'soguk' && isi > 5) return 'Soğuk yemek en fazla 5 °C olmalı. Bu yemek paylaşılamaz.';
-    if (paid && !(price > 0 && old > price)) return 'Yeni fiyat eski fiyattan düşük olmalı.';
-    if (!f.temiz.checked) return 'Servisten dönen yemek paylaşılamaz. Kutuyu işaretle.';
-    S.list.push({ id: S.next++, place: ME, dist: 400, food, total, until: Date.now() + f.dk.value * DK, price: paid ? price : 0, old: paid ? old : 0,
-      info: tip === 'paket' ? 'Paketli' : `${tip === 'sicak' ? 'Sıcak' : 'Soğuk'}, ${isi} °C`, alerjen: f.alerjen.value.trim() || 'Yok' });
-    go('v', 'ilanlar'); toast('v', 'Yayınlandı.'); sync('a'); toast('a', `Yakınında yeni yemek: ${food}`);
-  },
-  teslim(f) {
-    const b = S.book.find(x => x.kod === f.kod.value.trim() && get(x.l).place === ME);
-    if (!b) return S.book.some(x => x.kod === f.kod.value.trim()) ? 'Bu kod başka bir işletmeye ait.' : 'Böyle bir kod yok.';
-    if (b.ok) return 'Bu kod daha önce kullanıldı.';
-    if (get(b.l).until < Date.now()) return 'Bu yemeğin süresi doldu.';
-    b.ok = true; go('v', 'tamam', { id: b.id }); sync('a'); toast('a', 'Yemeğin teslim edildi. Afiyet olsun.');
+async function kucult(d) {
+  if (!d) return null;
+  const b = await createImageBitmap(d), k = Math.min(1, 640 / Math.max(b.width, b.height)), c = document.createElement('canvas');
+  c.width = b.width * k; c.height = b.height * k; c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.72);
+}
+const sayi = i => i.value === '' ? NaN : +i.value;
+const FORM = {
+  ayir: (f, id) => [yap(() => K.ayir(S, id, ui.q, { kurye: !!f.kurye?.checked, adres: f.adres?.value })), r => `#/al/kod/${r.id}`],
+  sorun: (f, id) => [yap(() => K.sorun(S, id, f.t.value)), null, 'Bildirildi.'],
+  basvur: f => [yap(() => K.basvur(S, { ad: f.ad.value, mahalle: f.mahalle.value, kisi: sayi(f.kisi) })), null, 'Başvurun derneğe gitti.'],
+  dkod: f => [yap(() => K.kodlaOnay(S, f.kod.value)), null, 'Onaylandı.'],
+  teslim: f => [yap(() => K.teslim(S, f.kod.value)), r => `#/ver/tamam/${r.id}`],
+  async ekle(f) {
+    let foto; try { foto = await kucult(f.foto.files[0]); } catch { return [{ hata: 'Fotoğraf açılamadı, başka bir dosya dene.' }]; }
+    const d = { food: f.food.value, cat: f.cat.value, total: sayi(f.total), sakla: f.sakla.value, isi: sayi(f.isi), dk: +f.dk.value, alerjen: [...f.querySelectorAll('[name=alerjen]:checked')].map(x => x.value), veg: f.veg.checked, ucretli: !!f.ucretli.value, old: sayi(f.old), price: sayi(f.price), dus: f.dus.checked, temiz: f.temiz.checked, foto };
+    return [yap(() => K.yayinla(S, d)), () => '#/ver', 'Yayınlandı.'];
   },
 };
-document.addEventListener('submit', e => {
-  e.preventDefault();
-  const err = FORMS[e.target.dataset.form](e.target);
-  if (err) e.target.querySelector('.err').textContent = err;
+document.addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target, [r, h, ok] = await FORM[f.dataset.form](f, +f.dataset.id);
+  if (r.hata) { f.querySelector('.hata').textContent = r.hata; return; }
+  if (ok) mesaj(ok); if (h) git(h(r)); else ciz();
 });
-
-document.querySelector('.switch').addEventListener('click', e => {
-  const s = e.target.dataset.side; if (!s) return;
-  document.body.dataset.side = s;
-  for (const b of e.currentTarget.children) b.setAttribute('aria-pressed', b.dataset.side === s);
+addEventListener('hashchange', () => { ui.q = 1; $('#pencere').close(); yukle(); ciz(); scrollTo(0, 0); $('#icerik').focus({ preventScroll: true }); });
+// Yazılan silinmesin diye doldurulmaya başlanan form yenilenmez.
+const mesgul = () => $('#pencere').open || kirli || $('#icerik').contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
+addEventListener('storage', e => {
+  if (e.key !== K.KEY && e.key !== null) return;
+  const son = S.not[0]?.id || 0; yukle(); const n = benim(yol()[0]).find(x => x.yeni && x.id > son);
+  if (n) mesaj(n.t); if (!mesgul()) ciz();
 });
-$('reset').addEventListener('click', () => { S = ornek(); ui.a = { v: 'liste', f: 'hepsi', q: 1 }; ui.v = { v: 'ilanlar' }; for (const k of ["a", "v"]) $("toast-" + k).classList.remove("on"); save(); draw('a'); draw('v'); });
-setInterval(() => { for (const k of ['a', 'v']) if (!$(k).querySelector('form') && !$(k).contains(document.activeElement)) draw(k); }, 30000);
-save(); draw('a'); draw('v');
+setInterval(() => { if (!mesgul() && !document.hidden) { yukle(); ciz(); } }, 30000);
+yukle(); ciz();
+addEventListener('load', () => { if (!$('#harita').hidden) haritaCiz(); });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
