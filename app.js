@@ -304,4 +304,4 @@ addEventListener('storage', e => {
 setInterval(() => { if (!mesgul() && !document.hidden) { yukle(); ciz(); } }, 30000);
 yukle(); ciz();
 addEventListener('load', () => { if (!$('#harita').hidden) haritaCiz(); });
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* çevrimdışı kopya olmadan da çalışır */ });
